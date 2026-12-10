@@ -85,4 +85,8 @@ if GetLocale() == "deDE" then
     L["Raid (Min)"] = "Raid (Min)"
     L["Dungeon (Min)"] = "Dungeon (Min)"
 	L["Enable Glow"] = "Leucht-Effekt (Glow) aktivieren"
+
+    -- System-Meldungen
+    L["In combat!"] = "Im Kampf nicht möglich!"
+    L["loaded."] = "geladen."
 end

@@ -64,7 +64,7 @@ local function GetCurrentProfile()
 end
 
 -- VORWÄRTSDEKLARATIONEN
-local UpdateVisuals
+local UpdateVisuals, UpdateButtonsToZone
 
 local function SwitchProfile(profileName)
     if not PoisonCustomDB.profiles[profileName] then return end
@@ -130,7 +130,7 @@ local function FormatTime(seconds)
 end
 
 -- BUTTON MANAGEMENT -------------------------------------------------------
-function CreateGameplayButton(index) 
+local function CreateGameplayButton(index)
     local btn = CreateFrame("Button", "PCR_Btn"..index, holderFrame, "SecureActionButtonTemplate")
     btn:SetSize(45, 45)
     btn:EnableMouse(true)
@@ -167,7 +167,7 @@ function CreateGameplayButton(index)
     return btn
 end
 
-function UpdateButtonsToZone() 
+UpdateButtonsToZone = function()
     if InCombatLockdown() then return end 
     local zone = GetCurrentZoneType()
     local profile = GetCurrentProfile()
@@ -206,7 +206,8 @@ function UpdateButtonsToZone()
 
                 if spellID > 0 then
                     btn:SetAttribute("type", "spell"); btn:SetAttribute("spell", spellID)
-                    btn.icon:SetTexture(C_Spell.GetSpellInfo(spellID).iconID)
+                    local info = C_Spell.GetSpellInfo(spellID)
+                    btn.icon:SetTexture(info and info.iconID or 134400)
                 else
                     btn:SetAttribute("type", nil); btn:Hide(); btn.checkID = 0
                 end
@@ -270,9 +271,17 @@ UpdateVisuals = function()
                     end
                 end
             elseif btn.checkType == "buff_item" then
-                -- FIX FÜR PATCH 12.1.5: C_Item.GetItemInfo
-                local itemName = C_Item.GetItemInfo(btn.checkID)
-                if itemName then isMissing = not HasBuffByName(itemName) end
+                -- Der Buff einer Phiole/Rune heisst oft anders als das Item:
+                -- zuerst ueber den Zauber des Items pruefen, dann ueber Namen.
+                local spellName, spellID = C_Item.GetItemSpell(btn.checkID)
+                if spellID and C_UnitAuras.GetPlayerAuraBySpellID(spellID) then
+                    isMissing = false
+                elseif spellName and HasBuffByName(spellName) then
+                    isMissing = false
+                else
+                    local itemName = C_Item.GetItemInfo(btn.checkID)
+                    if itemName and HasBuffByName(itemName) then isMissing = false end
+                end
             elseif btn.checkType == "weapon_mh" then
                 local hasMH = GetWeaponEnchantInfo()
                 isMissing = not hasMH
@@ -326,7 +335,8 @@ local initFrame = CreateFrame("Frame")
 initFrame:RegisterEvent("ADDON_LOADED")
 initFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
 initFrame:RegisterEvent("GET_ITEM_INFO_RECEIVED") 
-initFrame:RegisterEvent("PLAYER_SPECIALIZATION_CHANGED") 
+initFrame:RegisterEvent("PLAYER_SPECIALIZATION_CHANGED")
+initFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
 
 initFrame:SetScript("OnEvent", function(self, event, ...)
     if event == "ADDON_LOADED" then
@@ -381,7 +391,12 @@ initFrame:SetScript("OnEvent", function(self, event, ...)
     elseif event == "PLAYER_SPECIALIZATION_CHANGED" then
         local unit = ...
         if unit == "player" then CheckSpecAutoSwitch() end
-        
+
+    elseif event == "PLAYER_REGEN_ENABLED" then
+        -- Zonen-/Profilwechsel waehrend des Kampfes nachholen
+        CheckSpecAutoSwitch()
+        UpdateButtonsToZone()
+
     elseif event == "GET_ITEM_INFO_RECEIVED" then
         local itemID, success = ...
         if success then
@@ -748,7 +763,11 @@ do
     
     btnDelete:SetScript("OnClick", function()
         if PoisonCustomDB.activeProfile == "Default" then print(L["Cannot delete default profile."]); return end
-        PoisonCustomDB.profiles[PoisonCustomDB.activeProfile] = nil
+        local deleted = PoisonCustomDB.activeProfile
+        PoisonCustomDB.profiles[deleted] = nil
+        for specID, profileName in pairs(PoisonCustomDB.specLinks) do
+            if profileName == deleted then PoisonCustomDB.specLinks[specID] = nil end
+        end
         SwitchProfile("Default")
         print(L["Profile deleted."])
     end)
@@ -758,7 +777,7 @@ end
 local unlockBtn = CreateFrame("Button", nil, configFrame, "GameMenuButtonTemplate"); unlockBtn:SetSize(200, 30); unlockBtn:SetPoint("BOTTOM", 0, 20); unlockBtn:SetText(L["Unlock Position"])
 local isUnlocked = false
 local function ToggleUnlock()
-    if InCombatLockdown() then print("Kampf!") return end
+    if InCombatLockdown() then print("|cff00ff00[PCR]|r " .. L["In combat!"]) return end
     isUnlocked = not isUnlocked
     if isUnlocked then unlockBtn:SetText(L["Lock Position"]); holderFrame:SetBackdropColor(0, 1, 0, 0.5); holderFrame:SetBackdropBorderColor(0, 1, 0, 1); holderFrame:EnableMouse(true); holderFrame.label:Show(); for k, btn in pairs(gameplayButtons) do btn:Hide() end
     else unlockBtn:SetText(L["Unlock Position"]); holderFrame:SetBackdropColor(0, 0, 0, 0); holderFrame:SetBackdropBorderColor(0, 0, 0, 0); holderFrame:EnableMouse(false); holderFrame.label:Hide() end
@@ -773,4 +792,5 @@ if Settings and Settings.RegisterCanvasLayoutCategory then local category = Sett
 
 SLASH_POISONCUSTOM1 = "/pcr"
 SlashCmdList["POISONCUSTOM"] = function() if configFrame:IsShown() then configFrame:Hide() else configFrame:Show() end end
-print("|cff00ff00Poison & Custom Reminder v27.0 (WoW 12.1.5 Fix) geladen.|r /pcr")
+local ADDON_VERSION = C_AddOns.GetAddOnMetadata(ADDON_NAME, "Version") or "?"
+print("|cff00ff00Poison & Custom Reminder v" .. ADDON_VERSION .. " " .. L["loaded."] .. "|r /pcr")
